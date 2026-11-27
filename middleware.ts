@@ -32,6 +32,18 @@ export async function middleware(request: NextRequest) {
   const { data: { user } } = await supabase.auth.getUser();
   const path = request.nextUrl.pathname;
   const isPublic = path === "/login" || path.startsWith("/auth/") || path.startsWith("/_next/") || path === "/favicon.ico";
+  const allowedEmail = process.env.DASHBOARD_ALLOWED_EMAIL?.toLowerCase();
+
+  if (user && allowedEmail && user.email?.toLowerCase() !== allowedEmail) {
+    await supabase.auth.signOut();
+    if (!path.startsWith("/api/")) {
+      const login = request.nextUrl.clone();
+      login.pathname = "/login";
+      login.searchParams.set("error", "unauthorized");
+      return NextResponse.redirect(login);
+    }
+    return NextResponse.json({ error: "This account is not authorized for this dashboard." }, { status: 403 });
+  }
 
   if (!user && !isPublic && !path.startsWith("/api/")) {
     const login = request.nextUrl.clone();
