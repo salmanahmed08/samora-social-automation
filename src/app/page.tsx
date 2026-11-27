@@ -20,7 +20,9 @@ const groups = [
 
 type AdsResponse = {
   campaigns?: { campaigns?: Array<{ name?: string; campaignName?: string; status?: string; spend?: number | string; impressions?: number | string; clicks?: number | string }> };
-  adAccounts?: { accounts?: Array<{ id?: string; name?: string; currency?: string }> };
+  finance?: { currency?: string; balance?: number; amountSpent?: number; spendCap?: number | null };
+  timeline?: { rows?: Array<{ date?: string; spend?: number; impressions?: number; clicks?: number; conversions?: number }> };
+  range?: { from?: string; to?: string };
   error?: string;
 };
 function unwrap(value: unknown): Record<string, unknown> {
@@ -41,10 +43,11 @@ export default function Home() {
  const [adsLoading,setAdsLoading]=useState(false);
  const [adsError,setAdsError]=useState("");
  useEffect(()=>{fetch("/api/zernio/accounts").then(async r=>{if(!r.ok)throw new Error("Could not load Zernio accounts.");return r.json();}).then(data=>setAccounts(Array.isArray(data.accounts)?data.accounts:[])).catch(e=>setAccountError(e instanceof Error?e.message:"Account sync failed.")).finally(()=>setAccountsLoading(false));},[]);
- useEffect(()=>{if(active!=="Ads Manager")return;setAdsLoading(true);setAdsError("");fetch("/api/zernio/ads").then(async r=>{const data=await r.json();if(!r.ok)throw new Error(data.error||"Could not load Meta Ads.");return data as AdsResponse;}).then(data=>{const adAccounts=unwrap(data.adAccounts);const campaigns=unwrap(data.campaigns);setAds({adAccounts:adAccounts as AdsResponse["adAccounts"],campaigns:campaigns as AdsResponse["campaigns"]});}).catch(e=>setAdsError(e instanceof Error?e.message:"Meta Ads request failed.")).finally(()=>setAdsLoading(false));},[active]);
+ useEffect(()=>{if(active!=="Ads Manager")return;setAdsLoading(true);setAdsError("");fetch("/api/zernio/ads").then(async r=>{const data=await r.json();if(!r.ok)throw new Error(data.error||"Could not load Meta Ads.");return data as AdsResponse;}).then(data=>{setAds({finance:unwrap(data.finance) as AdsResponse["finance"],campaigns:unwrap(data.campaigns) as AdsResponse["campaigns"],timeline:unwrap(data.timeline) as AdsResponse["timeline"],range:data.range});}).catch(e=>setAdsError(e instanceof Error?e.message:"Meta Ads request failed.")).finally(()=>setAdsLoading(false));},[active]);
  const toggle=(i:number)=>setDone(v=>v.includes(i)?v.filter(x=>x!==i):[...v,i]);
  const campaignRows=ads?.campaigns?.campaigns ?? [];
- const adAccount=ads?.adAccounts?.accounts?.[0];
+ const finance=ads?.finance;
+ const currency=finance?.currency??"PKR";
  return <div className="shell">
   <aside className="sidebar">
    <div className="brand">SAMORA<small>SOCIAL COMMAND CENTER</small></div>
@@ -63,9 +66,10 @@ export default function Home() {
     {adsLoading&&<div className="card">Loading connected Meta ad account…</div>}
     {adsError&&<div className="card" style={{color:"#9b3b32"}}>{adsError}</div>}
     {!adsLoading&&!adsError&&ads&&<div className="content-grid">
-     <div className="card"><div className="panel-title">Connected ad account</div><div className="kpi-value" style={{fontSize:22}}>{adAccount?.name??"Meta Ad Account"}</div><div className="kpi-foot">{adAccount?.id??"Account ID unavailable"} · {adAccount?.currency??"PKR"}</div><div className="footer-note">Live account access confirmed through your connected Facebook profile.</div></div>
-     <div className="card"><div className="panel-title">Campaigns found</div><div className="kpi-value" style={{fontSize:22}}>{campaignRows.length}</div><div className="kpi-foot">No campaigns is a valid result; it does not mean the connection failed.</div></div>
-     <div className="card" style={{gridColumn:"1 / -1"}}><div className="panel-title">Campaign performance</div>{campaignRows.length===0?<div className="panel-sub">No campaigns were returned for this ad account. Create a campaign in Meta Ads Manager or refresh after one exists.</div>:campaignRows.map((campaign,i)=><div className="post-row" key={i}><div><strong>{campaign.name??campaign.campaignName??"Untitled campaign"}</strong><small>{campaign.status??"Status unavailable"} · {Number(campaign.impressions??0).toLocaleString()} impressions · {Number(campaign.clicks??0).toLocaleString()} clicks</small></div><span className="pill">{adAccount?.currency??"PKR"} {Number(campaign.spend??0).toLocaleString()}</span></div>)}</div>
+     <div className="card"><div className="panel-title">Available balance</div><div className="kpi-value" style={{fontSize:22}}>{currency} {Number(finance?.balance??0).toLocaleString()}</div><div className="kpi-foot">Account balance · live read</div></div>
+     <div className="card"><div className="panel-title">Total account spend</div><div className="kpi-value" style={{fontSize:22}}>{currency} {Number(finance?.amountSpent??0).toLocaleString()}</div><div className="kpi-foot">Lifetime account spend</div></div>
+     <div className="card"><div className="panel-title">Campaigns found</div><div className="kpi-value" style={{fontSize:22}}>{campaignRows.length}</div><div className="kpi-foot">Campaigns in the selected account</div></div>
+     <div className="card" style={{gridColumn:"1 / -1"}}><div className="panel-title">Campaign performance</div>{campaignRows.length===0?<div className="panel-sub">No campaigns were returned for this ad account. No spend will be initiated from this dashboard.</div>:campaignRows.map((campaign,i)=><div className="post-row" key={i}><div><strong>{campaign.name??campaign.campaignName??"Untitled campaign"}</strong><small>{campaign.status??"Status unavailable"} · {Number(campaign.impressions??0).toLocaleString()} impressions · {Number(campaign.clicks??0).toLocaleString()} clicks</small></div><span className="pill">{currency} {Number(campaign.spend??0).toLocaleString()}</span></div>)}</div>
     </div>}
     {!adsLoading&&!adsError&&!ads&&<div className="card">No Meta Ads data loaded yet.</div>}
    </section>}
