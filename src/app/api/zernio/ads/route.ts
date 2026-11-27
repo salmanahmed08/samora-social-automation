@@ -13,18 +13,23 @@ export async function GET() {
   }
 
   try {
-    const params = new URLSearchParams({
+    const to = new Date();
+    const from = new Date(to);
+    from.setDate(from.getDate() - 29);
+    const date = (value: Date) => value.toISOString().slice(0, 10);
+    const common = new URLSearchParams({
       accountId,
       adAccountId,
       platform: "facebook",
-      limit: "20",
-      source: "all",
+      fromDate: date(from),
+      toDate: date(to),
     });
-    const [adAccounts, campaigns] = await Promise.all([
-      zernioRequest<Record<string, unknown>>(`/ad-accounts?${new URLSearchParams({ accountId, live: "true" })}`),
-      zernioRequest<Record<string, unknown>>(`/ads/campaigns?${params}`),
+    const [finance, campaigns, timeline] = await Promise.all([
+      zernioRequest<Record<string, unknown>>(`/ads/accounts/finance?${new URLSearchParams({ accountId, adAccountId })}`),
+      zernioRequest<Record<string, unknown>>(`/ads/campaigns?${new URLSearchParams({ ...Object.fromEntries(common), limit: "20", source: "all" })}`),
+      zernioRequest<Record<string, unknown>>(`/ads/timeline?${common}`),
     ]);
-    return NextResponse.json({ adAccounts, campaigns });
+    return NextResponse.json({ finance, campaigns, timeline, range: { from: date(from), to: date(to) } });
   } catch (error) {
     const status = error instanceof ZernioApiError ? error.status : 502;
     return NextResponse.json(
