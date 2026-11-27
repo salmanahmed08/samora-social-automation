@@ -95,6 +95,11 @@ export default function Home() {
     try {
       const response = await fetch("/api/dashboard", { cache: "no-store" });
       const payload = await response.json();
+      if (response.status === 401) {
+        window.location.assign("/login?reason=session-expired");
+        return;
+      }
+      if (response.status === 403) throw new Error("This email is not authorized for the SAMORA dashboard.");
       if (!response.ok) throw new Error(payload.error || "Dashboard data could not be loaded.");
       setData(payload as DashboardData);
     } catch (e) {
