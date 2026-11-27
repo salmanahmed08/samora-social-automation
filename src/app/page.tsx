@@ -1,109 +1,189 @@
 "use client";
-import { useEffect, useState } from "react";
-import { Activity, BarChart3, CalendarDays, CheckCircle2, ChevronRight, ClipboardList, Grid2X2, Instagram, MessageCircle, Settings2, Sparkles, Users, Video, DollarSign } from "lucide-react";
 
-const tasks = [
- { title:"Approve the weekend product reel", detail:"Instagram · Draft ready", tag:"REVIEW" },
- { title:"Prepare close-up shots for wallets", detail:"Product showcase · 4 assets needed", tag:"CONTENT" },
- { title:"Review Facebook page comments", detail:"Community · 3 conversations", tag:"INBOX" }
-];
-const posts = [
- { title:"Everyday carry, refined.", detail:"Instagram Reel · Product showcase", status:"Draft" },
- { title:"Details make the difference.", detail:"Facebook · Brand story", status:"Needs review" },
- { title:"Built for your daily rotation.", detail:"Instagram · Lifestyle", status:"Planned" }
-];
-const groups = [
- { label:"OVERVIEW", items:[{name:"Command Center",icon:Grid2X2},{name:"Analytics",icon:BarChart3},{name:"Ads Manager",icon:DollarSign},{name:"Content Calendar",icon:CalendarDays},{name:"Approval Queue",icon:CheckCircle2}] },
- { label:"ENGAGEMENT", items:[{name:"Social Inbox",icon:MessageCircle},{name:"Audience",icon:Users}] },
- { label:"WORKSPACE", items:[{name:"AI Strategist",icon:Sparkles},{name:"Media Library",icon:Video},{name:"Settings",icon:Settings2}] }
-];
+import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  Activity, ArrowUpRight, Bell, CheckCircle2, ChevronRight, Clock3,
+  Heart, Instagram, LoaderCircle, MessageCircle, RefreshCw, ShoppingBag,
+  ThumbsUp, Users, Eye, Facebook
+} from "lucide-react";
 
-type AdsResponse = {
-  campaigns?: { campaigns?: Array<{ name?: string; campaignName?: string; status?: string; spend?: number | string; impressions?: number | string; clicks?: number | string }> };
-  finance?: { currency?: string; balance?: number; amountSpent?: number; spendCap?: number | null };
-  timeline?: { rows?: Array<{ date?: string; spend?: number; impressions?: number; clicks?: number; conversions?: number }> };
-  range?: { from?: string; to?: string };
-  error?: string;
+type MetricSet = {
+  views?: number; impressions?: number; reach?: number; likes?: number;
+  comments?: number; shares?: number; saves?: number; clicks?: number;
 };
-function unwrap(value: unknown): Record<string, unknown> {
-  if (value && typeof value === "object" && "result" in value && typeof (value as {result?:unknown}).result === "string") {
-    try { return JSON.parse((value as {result:string}).result) as Record<string, unknown>; } catch { return {}; }
+type Conversation = {
+  id: string; platform?: string; participantName?: string; participantUsername?: string;
+  lastMessage?: string; updatedTime?: string; unreadCount?: number; url?: string;
+};
+type ActivityPost = {
+  id: string; platform?: string; content?: string; commentCount?: number;
+  likeCount?: number; createdTime?: string; permalink?: string;
+};
+type DashboardData = {
+  range?: { from: string; to: string };
+  analytics?: { data?: Record<string, unknown> | null; error?: string | null };
+  inbox?: {
+    instagram?: { data?: Record<string, unknown> | null; error?: string | null };
+    facebook?: { data?: Record<string, unknown> | null; error?: string | null };
+  };
+  activity?: {
+    instagram?: { data?: Record<string, unknown> | null; error?: string | null };
+    facebook?: { data?: Record<string, unknown> | null; error?: string | null };
+  };
+  syncedAt?: string;
+};
+
+const number = (value: unknown) => {
+  const n = Number(value ?? 0);
+  return Number.isFinite(n) ? n : 0;
+};
+const record = (value: unknown): Record<string, unknown> =>
+  value && typeof value === "object" ? value as Record<string, unknown> : {};
+const rows = <T,>(value: unknown): T[] => Array.isArray(value) ? value as T[] : [];
+const metricsFrom = (value: unknown): MetricSet => {
+  const source = record(value);
+  const result: MetricSet = {};
+  for (const key of ["views", "impressions", "reach", "likes", "comments", "shares", "saves", "clicks"] as const) {
+    const metric = source[key];
+    result[key] = typeof metric === "object" && metric !== null && "total" in metric
+      ? number((metric as { total: unknown }).total)
+      : number(metric);
   }
-  return value && typeof value === "object" ? value as Record<string, unknown> : {};
+  return result;
+};
+const unwrapData = (value: unknown): Record<string, unknown> => {
+  const outer = record(value);
+  const nested = outer.data;
+  return nested && typeof nested === "object" ? nested as Record<string, unknown> : outer;
+};
+const listFrom = <T,>(value: unknown, key: string): T[] => {
+  const payload = unwrapData(value);
+  return rows<T>(payload[key] ?? record(payload.data)[key]);
+};
+const formatNumber = (n: number) => n.toLocaleString("en-US");
+const formatWhen = (value?: string) => {
+  if (!value) return "Recently";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "Recently";
+  return date.toLocaleString("en-PK", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
+};
+
+function platformMetrics(analytics: unknown, platform: "instagram" | "facebook"): MetricSet {
+  const payload = unwrapData(analytics);
+  const breakdown = payload.platformBreakdown;
+  const candidates = Array.isArray(breakdown) ? breakdown : Object.entries(record(breakdown)).map(([name, value]) => ({ platform: name, metrics: value }));
+  const match = candidates.map(record).find(item => String(item.platform ?? item.name ?? "").toLowerCase() === platform);
+  if (match) return metricsFrom(match.metrics ?? match);
+  const daily = rows<Record<string, unknown>>(payload.dailyData);
+  const matching = daily.filter(item => String(item.platform ?? "").toLowerCase() === platform);
+  if (matching.length) {
+    return matching.reduce<MetricSet>((total, item) => {
+      const m = metricsFrom(item.metrics ?? item);
+      for (const key of ["views", "impressions", "reach", "likes", "comments", "shares", "saves", "clicks"] as const) total[key] = number(total[key]) + number(m[key]);
+      return total;
+    }, {});
+  }
+  return {};
 }
 
 export default function Home() {
- const [active,setActive]=useState("Command Center");
- const [done,setDone]=useState<number[]>([]);
- const [notice,setNotice]=useState("");
- const [accounts,setAccounts]=useState<Array<{_id:string;platform:string;username?:string;name?:string}>>([]);
- const [accountError,setAccountError]=useState("");
- const [accountsLoading,setAccountsLoading]=useState(true);
- const [ads,setAds]=useState<AdsResponse|null>(null);
- const [adsLoading,setAdsLoading]=useState(false);
- const [adsError,setAdsError]=useState("");
- useEffect(()=>{fetch("/api/zernio/accounts").then(async r=>{if(!r.ok)throw new Error("Could not load Zernio accounts.");return r.json();}).then(data=>setAccounts(Array.isArray(data.accounts)?data.accounts:[])).catch(e=>setAccountError(e instanceof Error?e.message:"Account sync failed.")).finally(()=>setAccountsLoading(false));},[]);
- useEffect(()=>{if(active!=="Ads Manager")return;setAdsLoading(true);setAdsError("");fetch("/api/zernio/ads").then(async r=>{const data=await r.json();if(!r.ok)throw new Error(data.error||"Could not load Meta Ads.");return data as AdsResponse;}).then(data=>{setAds({finance:unwrap(data.finance) as AdsResponse["finance"],campaigns:unwrap(data.campaigns) as AdsResponse["campaigns"],timeline:unwrap(data.timeline) as AdsResponse["timeline"],range:data.range});}).catch(e=>setAdsError(e instanceof Error?e.message:"Meta Ads request failed.")).finally(()=>setAdsLoading(false));},[active]);
- const toggle=(i:number)=>setDone(v=>v.includes(i)?v.filter(x=>x!==i):[...v,i]);
- const campaignRows=ads?.campaigns?.campaigns ?? [];
- const finance=ads?.finance;
- const currency=finance?.currency??"PKR";
- return <div className="shell">
-  <aside className="sidebar">
-   <div className="brand">SAMORA<small>SOCIAL COMMAND CENTER</small></div>
-   {groups.map(g=><div key={g.label}><div className="nav-label">{g.label}</div>{g.items.map(item=>{const Icon=item.icon;return <button key={item.name} className={`nav-item ${active===item.name?"active":""}`} onClick={()=>{setActive(item.name);setNotice(item.name==="Command Center"||item.name==="Ads Manager"?"":item.name+" workspace will be enabled in a later integration phase.");}}><Icon size={15}/><span>{item.name}</span></button>})}</div>)}
-   <div className="sidebar-bottom">SAMORA WORKSPACE<br/><span style={{color:"#798273"}}>Social channels · linked</span></div>
-  </aside>
-  <main className="main">
-   <header className="topbar">
-    <div><div className="eyebrow">SAMORA / SOCIAL OPERATIONS</div><h1 className="page-title">{active}</h1></div>
-    <div className="top-actions"><div className="date-chip">NOVEMBER 28, 2026</div><div className="user-chip">SA <span style={{marginLeft:8}}>Workspace</span></div><div className="avatar">S</div></div>
-   </header>
-   <section className="welcome"><div><div className="eyebrow" style={{color:"#aeb7a4"}}>YOUR DAILY BRIEFING</div><h2>Build the brand. Measure what matters.</h2><p>One focused place to plan, review and grow SAMORA across social.</p></div><div className="status">● APPROVAL MODE ON</div></section>
-   {notice&&<div className="card" style={{marginTop:16,fontSize:11}}>{notice}</div>}
-   {active==="Ads Manager"&&<section style={{marginTop:22}}>
-    <div className="section-head"><div><h3>Meta Ads overview</h3><p>Live account and campaign data from Zernio · Facebook/Instagram Ads</p></div><span className="pill">META ADS</span></div>
-    {adsLoading&&<div className="card">Loading connected Meta ad account…</div>}
-    {adsError&&<div className="card" style={{color:"#9b3b32"}}>{adsError}</div>}
-    {!adsLoading&&!adsError&&ads&&<div className="content-grid">
-     <div className="card"><div className="panel-title">Available balance</div><div className="kpi-value" style={{fontSize:22}}>{currency} {Number(finance?.balance??0).toLocaleString()}</div><div className="kpi-foot">Account balance · live read</div></div>
-     <div className="card"><div className="panel-title">Total account spend</div><div className="kpi-value" style={{fontSize:22}}>{currency} {Number(finance?.amountSpent??0).toLocaleString()}</div><div className="kpi-foot">Lifetime account spend</div></div>
-     <div className="card"><div className="panel-title">Campaigns found</div><div className="kpi-value" style={{fontSize:22}}>{campaignRows.length}</div><div className="kpi-foot">Campaigns in the selected account</div></div>
-     <div className="card" style={{gridColumn:"1 / -1"}}><div className="panel-title">Campaign performance</div>{campaignRows.length===0?<div className="panel-sub">No campaigns were returned for this ad account. No spend will be initiated from this dashboard.</div>:campaignRows.map((campaign,i)=><div className="post-row" key={i}><div><strong>{campaign.name??campaign.campaignName??"Untitled campaign"}</strong><small>{campaign.status??"Status unavailable"} · {Number(campaign.impressions??0).toLocaleString()} impressions · {Number(campaign.clicks??0).toLocaleString()} clicks</small></div><span className="pill">{currency} {Number(campaign.spend??0).toLocaleString()}</span></div>)}</div>
-    </div>}
-    {!adsLoading&&!adsError&&!ads&&<div className="card">No Meta Ads data loaded yet.</div>}
-   </section>}
-   <div className="section-head"><div><h3>Performance snapshot</h3><p>Latest previously retrieved account insights · 30 days</p></div><span className="pill">HISTORICAL SNAPSHOT</span></div>
-   <section className="kpis">
-    {[
-     {label:"Instagram views",value:"824",foot:"Oct 28 – Nov 27",icon:Instagram},
-     {label:"Facebook media views",value:"2,476",foot:"Oct 28 – Nov 27",icon:Activity},
-     {label:"Instagram interactions",value:"112",foot:"Likes, comments and shares",icon:MessageCircle},
-     {label:"Published content",value:"61",foot:"30 Instagram · 31 Facebook",icon:ClipboardList}
-    ].map(k=>{const Icon=k.icon;return <div className="card" key={k.label}><Icon className="kpi-icon" size={16}/><div className="kpi-label">{k.label}</div><div className="kpi-value">{k.value}</div><div className="kpi-foot">{k.foot}</div></div>})}
-   </section>
-   <section className="content-grid">
-    <div>
-     <div className="section-head"><div><h3>Channel activity</h3><p>Placeholder visualization · live trend data not connected</p></div><span className="pill">PREVIEW</span></div>
-     <div className="card"><div className="panel-title">Views by channel</div><div className="panel-sub">Chart layout preview; no fabricated time series is presented as actual data</div>
-      <div style={{height:150,display:"grid",placeItems:"center",background:"#f7f6f2",borderRadius:8,color:"#818579",fontSize:11,textAlign:"center",padding:20}}>Live daily breakdown will appear here after analytics API integration.</div>
-      <div className="legend"><span><i className="dot"/>Facebook</span><span><i className="dot light"/>Instagram</span></div>
-     </div>
-     <div className="section-head"><div><h3>Content pipeline</h3><p>Sample items for interface preview — not scheduled posts</p></div><button className="outline-btn" onClick={()=>setNotice("Calendar actions will be connected after the Zernio API integration.")}>Open calendar <ChevronRight size={12}/></button></div>
-     <div className="card">{posts.map((p,i)=><div className="post-row" key={p.title}><div className="post-thumb" style={{background:i===1?"linear-gradient(145deg,#343d34,#a8a38f)":undefined}}/><div><strong>{p.title}</strong><small>{p.detail}</small></div><span className="pill">{p.status}</span></div>)}</div>
-    </div>
-    <div>
-     <div className="section-head"><div><h3>Today's priorities</h3><p>Interactive local checklist</p></div></div>
-     <div className="card">{tasks.map((t,i)=><label className="task" key={t.title}><input type="checkbox" checked={done.includes(i)} onChange={()=>toggle(i)}/><span style={{textDecoration:done.includes(i)?"line-through":"none",opacity:done.includes(i)?.55:1}}>{t.title}<small>{t.detail}</small></span><span className="pill">{t.tag}</span></label>)}</div>
-     <div className="section-head"><div><h3>Channel health</h3><p>Last known connected accounts</p></div></div>
-     <div className="card">
-      <div className="task"><Instagram size={16}/><span>Instagram<small>@samorapk2008</small></span><span className="pill">CONNECTED</span></div>
-      <div className="task"><Users size={16}/><span>Facebook Page<small>Samora</small></span><span className="pill">CONNECTED</span></div>
-      <div className="footer-note">{accountsLoading?"Checking account connection…":accountError?accountError:`${accounts.length} connected accounts loaded from Zernio.`}</div>
-     </div>
-    </div>
-   </section>
-   <div className="footer-note">Metrics are a historical snapshot, not a live sync. Sample content is for layout preview only. Instagram views and Facebook media views have different metric definitions.</div>
-  </main>
- </div>;
+  const [data, setData] = useState<DashboardData | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState("");
+
+  const load = useCallback(async (quiet = false) => {
+    if (quiet) setRefreshing(true); else setLoading(true);
+    setError("");
+    try {
+      const response = await fetch("/api/dashboard", { cache: "no-store" });
+      const payload = await response.json();
+      if (!response.ok) throw new Error(payload.error || "Dashboard data could not be loaded.");
+      setData(payload as DashboardData);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Dashboard sync failed.");
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+    const timer = window.setInterval(() => void load(true), 60_000);
+    return () => window.clearInterval(timer);
+  }, [load]);
+
+  const ig = useMemo(() => platformMetrics(data?.analytics?.data, "instagram"), [data]);
+  const fb = useMemo(() => platformMetrics(data?.analytics?.data, "facebook"), [data]);
+  const conversations = useMemo(() => [
+    ...listFrom<Conversation>(data?.inbox?.instagram?.data, "data"),
+    ...listFrom<Conversation>(data?.inbox?.facebook?.data, "data"),
+  ].sort((a, b) => new Date(b.updatedTime ?? 0).getTime() - new Date(a.updatedTime ?? 0).getTime()).slice(0, 5), [data]);
+  const activity = useMemo(() => [
+    ...listFrom<ActivityPost>(data?.activity?.instagram?.data, "data"),
+    ...listFrom<ActivityPost>(data?.activity?.facebook?.data, "data"),
+  ].sort((a, b) => new Date(b.createdTime ?? 0).getTime() - new Date(a.createdTime ?? 0).getTime()).slice(0, 5), [data]);
+  const unread = conversations.reduce((sum, item) => sum + number(item.unreadCount), 0);
+  const totalViews = number(ig.views ?? ig.impressions) + number(fb.views ?? fb.impressions);
+  const totalLikes = number(ig.likes) + number(fb.likes);
+  const totalReach = number(ig.reach) + number(fb.reach);
+  const totalComments = number(ig.comments) + number(fb.comments);
+  const inboxErrors = [data?.inbox?.instagram?.error, data?.inbox?.facebook?.error].filter(Boolean);
+  const analyticsError = data?.analytics?.error;
+
+  return (
+    <main className="dashboard">
+      <header className="topbar">
+        <div className="brand-lockup"><div className="brand-mark">S</div><div><div className="brand-name">SAMORA</div><div className="brand-sub">SOCIAL COMMAND</div></div></div>
+        <div className="topbar-right"><span className="live-indicator"><i /> LIVE CONNECTIONS</span><span className="owner-pill">OWNER WORKSPACE</span><button className="refresh-btn" onClick={() => void load(true)} disabled={refreshing}><RefreshCw size={15} className={refreshing ? "spin" : ""}/><span>Refresh</span></button></div>
+      </header>
+
+      <section className="hero">
+        <div><div className="eyebrow">YOUR SOCIAL OVERVIEW</div><h1>Good things are growing.</h1><p>Instagram and Facebook, together in one clear view.</p></div>
+        <div className="hero-side"><div className="hero-date">{new Date().toLocaleDateString("en-PK", { weekday: "long", day: "numeric", month: "long" })}</div><div className="approval-chip"><CheckCircle2 size={14}/> Publishing requires your approval</div></div>
+      </section>
+
+      {error && <div className="alert"><Activity size={16}/>{error}<button onClick={() => void load(true)}>Try again</button></div>}
+
+      <section className="section-title"><div><span className="eyebrow">AT A GLANCE</span><h2>Your numbers</h2></div><span className="period-pill">LAST 30 DAYS</span></section>
+      <section className="summary-grid">
+        <article className="summary-card featured"><div className="summary-top"><span>Total views</span><Eye size={17}/></div><strong>{loading ? "—" : formatNumber(totalViews)}</strong><small>Across Instagram and Facebook</small></article>
+        <article className="summary-card"><div className="summary-top"><span>People reached</span><Users size={17}/></div><strong>{loading ? "—" : formatNumber(totalReach)}</strong><small>Combined account reach</small></article>
+        <article className="summary-card"><div className="summary-top"><span>Likes</span><Heart size={17}/></div><strong>{loading ? "—" : formatNumber(totalLikes)}</strong><small>Post likes across both channels</small></article>
+        <article className="summary-card"><div className="summary-top"><span>Unread messages</span><MessageCircle size={17}/></div><strong>{loading ? "—" : formatNumber(unread)}</strong><small>{conversations.length} recent conversations loaded</small></article>
+      </section>
+
+      <section className="section-title channel-heading"><div><span className="eyebrow">CONNECTED CHANNELS</span><h2>How each page is doing</h2></div><span className="sync-label">{refreshing ? "Updating…" : data?.syncedAt ? "Synced " + formatWhen(data.syncedAt) : "Waiting for sync"}</span></section>
+      <section className="channel-grid">
+        <article className="channel-card">
+          <div className="channel-head"><div className="channel-brand instagram"><Instagram size={18}/></div><div><h3>Instagram</h3><p>@samorapk2008</p></div><span className="connected-tag">CONNECTED</span></div>
+          <div className="channel-stats"><div><span>Views</span><strong>{loading ? "—" : formatNumber(number(ig.views ?? ig.impressions))}</strong></div><div><span>Reach</span><strong>{loading ? "—" : formatNumber(number(ig.reach))}</strong></div><div><span>Interactions</span><strong>{loading ? "—" : formatNumber(number(ig.likes) + number(ig.comments) + number(ig.shares) || number(ig.comments))}</strong></div></div>
+          <a className="channel-link" href="https://instagram.com/samorapk2008" target="_blank" rel="noreferrer">Open Instagram <ArrowUpRight size={14}/></a>
+        </article>
+        <article className="channel-card">
+          <div className="channel-head"><div className="channel-brand facebook"><Facebook size={18}/></div><div><h3>Facebook</h3><p>Samora</p></div><span className="connected-tag">CONNECTED</span></div>
+          <div className="channel-stats"><div><span>Media views</span><strong>{loading ? "—" : formatNumber(number(fb.views ?? fb.impressions))}</strong></div><div><span>Reach</span><strong>{loading ? "—" : formatNumber(number(fb.reach))}</strong></div><div><span>Interactions</span><strong>{loading ? "—" : formatNumber(number(fb.likes) + number(fb.comments) + number(fb.shares))}</strong></div></div>
+          <a className="channel-link" href="https://facebook.com/1199042363303423" target="_blank" rel="noreferrer">Open Facebook <ArrowUpRight size={14}/></a>
+        </article>
+      </section>
+      {(analyticsError || inboxErrors.length > 0) && <p className="data-note">Some data is unavailable: {[analyticsError, ...inboxErrors].filter(Boolean).join(" · ")}</p>}
+
+      <section className="lower-grid">
+        <article className="panel">
+          <div className="panel-heading"><div><span className="eyebrow">CUSTOMER CARE</span><h2>Recent messages</h2></div><span className="count-badge">{unread} unread</span></div>
+          {loading ? <div className="empty-state"><LoaderCircle className="spin" size={18}/> Loading inbox…</div> : conversations.length ? conversations.map((item) => <div className="message-row" key={item.id}><div className={item.platform === "instagram" ? "mini-avatar ig" : "mini-avatar fb"}>{item.platform === "instagram" ? <Instagram size={15}/> : <Facebook size={15}/>}</div><div className="message-copy"><div className="message-name">{item.participantName || item.participantUsername || "Social customer"}<span>{formatWhen(item.updatedTime)}</span></div><p>{item.lastMessage || "New conversation"}</p></div>{number(item.unreadCount) > 0 && <b className="unread-dot">{number(item.unreadCount)}</b>}</div>) : <div className="empty-state"><MessageCircle size={19}/><div><strong>All caught up</strong><span>No new Instagram or Facebook messages found.</span></div></div>}
+          <div className="panel-foot">Messages refresh automatically every minute.</div>
+        </article>
+        <article className="panel">
+          <div className="panel-heading"><div><span className="eyebrow">COMMUNITY</span><h2>Recent activity</h2></div><span className="count-badge">{totalComments} comments</span></div>
+          {loading ? <div className="empty-state"><LoaderCircle className="spin" size={18}/> Loading activity…</div> : activity.length ? activity.map((item) => <a className="activity-row" key={item.id} href={item.permalink || "#"} target="_blank" rel="noreferrer"><div className="activity-icon"><Bell size={15}/></div><div className="activity-copy"><strong>{item.platform === "instagram" ? "Instagram post" : "Facebook post"}</strong><p>{(item.content || "New post activity").slice(0, 92)}{(item.content || "").length > 92 ? "…" : ""}</p><span>{formatWhen(item.createdTime)}</span></div><div className="activity-count"><MessageCircle size={13}/>{number(item.commentCount)}<ThumbsUp size={13}/>{number(item.likeCount)}</div></a>) : <div className="empty-state"><Bell size={19}/><div><strong>No recent activity</strong><span>New comments and engagement will appear here.</span></div></div>}
+          <div className="panel-foot">Recent posts and comment activity from both channels.</div>
+        </article>
+      </section>
+
+      <section className="orders-strip"><div className="orders-icon"><ShoppingBag size={17}/></div><div><strong>Store orders</strong><span>Order alerts need a WooCommerce/store connection. Social inbox messages are shown above.</span></div><span className="coming-soon">STORE CONNECTION NEEDED</span></section>
+      <footer className="footer"><span>SAMORA SOCIAL COMMAND CENTER</span><span>Private workspace · Approval required before publishing</span></footer>
+    </main>
+  );
 }
