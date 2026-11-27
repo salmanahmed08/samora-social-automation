@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Activity, BarChart3, CalendarDays, CheckCircle2, ChevronRight, ClipboardList, Grid2X2, Instagram, MessageCircle, Settings2, Sparkles, Users, Video } from "lucide-react";
 
 const tasks = [
@@ -22,6 +22,10 @@ export default function Home() {
  const [active,setActive]=useState("Command Center");
  const [done,setDone]=useState<number[]>([]);
  const [notice,setNotice]=useState("");
+ const [accounts,setAccounts]=useState<Array<{_id:string;platform:string;username?:string;name?:string}>>([]);
+ const [accountError,setAccountError]=useState("");
+ const [accountsLoading,setAccountsLoading]=useState(true);
+ useEffect(()=>{fetch("/api/zernio/accounts").then(async r=>{if(!r.ok)throw new Error("Could not load Zernio accounts.");return r.json();}).then(data=>setAccounts(Array.isArray(data.accounts)?data.accounts:[])).catch(e=>setAccountError(e instanceof Error?e.message:"Account sync failed.")).finally(()=>setAccountsLoading(false));},[]);
  const toggle=(i:number)=>setDone(v=>v.includes(i)?v.filter(x=>x!==i):[...v,i]);
  return <div className="shell">
   <aside className="sidebar">
