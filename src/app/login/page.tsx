@@ -20,8 +20,7 @@ export default function LoginPage() {
     return () => window.clearTimeout(timer);
   }, [cooldown]);
 
-  async function sendCode(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
+  async function sendCode() {
     if (loading || cooldown > 0) return;
     setLoading(true);
     setMessage("");
@@ -69,12 +68,18 @@ export default function LoginPage() {
     }
   }
 
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (stage === "email") await sendCode();
+    else await verifyCode(event);
+  }
+
   const inputStyle = { width: "100%", padding: 13, border: "1px solid #ddd", borderRadius: 7, marginTop: 16, fontSize: 13, boxSizing: "border-box" as const };
   const buttonStyle = { width: "100%", padding: 13, marginTop: 12, border: 0, borderRadius: 7, background: "#202821", color: "#fff", fontSize: 12, cursor: "pointer" as const };
 
   return (
     <main style={{ minHeight: "100vh", display: "grid", placeItems: "center", padding: 24, background: "#f4f2ed" }}>
-      <form onSubmit={stage === "email" ? sendCode : verifyCode} style={{ width: "100%", maxWidth: 390, background: "#fff", padding: 32, border: "1px solid #e9e7e0", borderRadius: 14 }}>
+      <form onSubmit={handleSubmit} style={{ width: "100%", maxWidth: 390, background: "#fff", padding: 32, border: "1px solid #e9e7e0", borderRadius: 14 }}>
         <div style={{ fontFamily: "Georgia,serif", letterSpacing: ".25em", fontSize: 22 }}>SAMORA</div>
         <p style={{ fontSize: 10, letterSpacing: ".15em", color: "#85877f", marginTop: 8 }}>SOCIAL COMMAND CENTER</p>
         <h1 style={{ fontFamily: "Georgia,serif", fontWeight: 400, fontSize: 25, marginTop: 32 }}>{stage === "email" ? "Sign in securely" : "Enter your code"}</h1>
@@ -92,7 +97,7 @@ export default function LoginPage() {
         <button disabled={loading || (stage === "email" && cooldown > 0)} type="submit" style={{ ...buttonStyle, opacity: loading || (stage === "email" && cooldown > 0) ? .65 : 1 }}>
           {loading ? "Please wait…" : stage === "email" ? cooldown > 0 ? `Try again in ${cooldown}s` : "Send verification code" : "Verify and open dashboard"}
         </button>
-        {stage === "code" && <button type="button" disabled={loading || cooldown > 0} onClick={() => void sendCode(new Event("submit") as unknown as FormEvent<HTMLFormElement>)} style={{ width: "100%", background: "transparent", border: 0, color: "#66715f", fontSize: 11, padding: 12, cursor: cooldown > 0 ? "not-allowed" : "pointer" }}>{cooldown > 0 ? `Resend available in ${cooldown}s` : "Resend code"}</button>}
+        {stage === "code" && <button type="button" disabled={loading || cooldown > 0} onClick={() => void sendCode()} style={{ width: "100%", background: "transparent", border: 0, color: "#66715f", fontSize: 11, padding: 12, cursor: cooldown > 0 ? "not-allowed" : "pointer" }}>{cooldown > 0 ? `Resend available in ${cooldown}s` : "Resend code"}</button>}
         {message && <p role="status" style={{ fontSize: 11, color: "#59634f", lineHeight: 1.6, marginTop: 14 }}>{message}</p>}
         {error && <p role="alert" style={{ fontSize: 11, color: "#a34c25", lineHeight: 1.6, marginTop: 14 }}>{error}</p>}
         <p style={{ fontSize: 10, color: "#999", lineHeight: 1.6, marginTop: 18 }}>Only the authorized workspace email can access this dashboard.</p>
