@@ -19,9 +19,21 @@ type ActivityPost = {
   id: string; platform?: string; content?: string; commentCount?: number;
   likeCount?: number; createdTime?: string; permalink?: string;
 };
+type TopPost = {
+  postId: string; platform?: string; publishedAt?: string;
+  metrics?: MetricSet & { engagementRate?: number };
+};
+type DailyMetric = {
+  date: string; impressions?: number; reach?: number; engagement?: number;
+  views?: number; followersGained?: number;
+};
 type DashboardData = {
   range?: { from: string; to: string };
   analytics?: { data?: Record<string, unknown> | null; error?: string | null };
+  platformAnalytics?: {
+    instagram?: { data?: Record<string, unknown> | null; error?: string | null };
+    facebook?: { data?: Record<string, unknown> | null; error?: string | null };
+  };
   inbox?: {
     instagram?: { data?: Record<string, unknown> | null; error?: string | null };
     facebook?: { data?: Record<string, unknown> | null; error?: string | null };
@@ -56,9 +68,11 @@ const unwrapData = (value: unknown): Record<string, unknown> => {
   const nested = outer.data;
   return nested && typeof nested === "object" ? nested as Record<string, unknown> : outer;
 };
-const listFrom = <T,>(value: unknown, key: string): T[] => {
-  const payload = unwrapData(value);
-  return rows<T>(payload[key] ?? record(payload.data)[key]);
+const listFrom = <T,>(value: unknown): T[] => {
+  const payload = record(value);
+  if (Array.isArray(payload.data)) return payload.data as T[];
+  const nested = record(payload.data);
+  return Array.isArray(nested.data) ? nested.data as T[] : [];
 };
 const formatNumber = (n: number) => n.toLocaleString("en-US");
 const formatWhen = (value?: string) => {
@@ -68,23 +82,6 @@ const formatWhen = (value?: string) => {
   return date.toLocaleString("en-PK", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
 };
 
-function platformMetrics(analytics: unknown, platform: "instagram" | "facebook"): MetricSet {
-  const payload = unwrapData(analytics);
-  const breakdown = payload.platformBreakdown;
-  const candidates = Array.isArray(breakdown) ? breakdown : Object.entries(record(breakdown)).map(([name, value]) => ({ platform: name, metrics: value }));
-  const match = candidates.map(record).find(item => String(item.platform ?? item.name ?? "").toLowerCase() === platform);
-  if (match) return metricsFrom(match.metrics ?? match);
-  const daily = rows<Record<string, unknown>>(payload.dailyData);
-  const matching = daily.filter(item => String(item.platform ?? "").toLowerCase() === platform);
-  if (matching.length) {
-    return matching.reduce<MetricSet>((total, item) => {
-      const m = metricsFrom(item.metrics ?? item);
-      for (const key of ["views", "impressions", "reach", "likes", "comments", "shares", "saves", "clicks"] as const) total[key] = number(total[key]) + number(m[key]);
-      return total;
-    }, {});
-  }
-  return {};
-}
 
 export default function Home() {
   const [data, setData] = useState<DashboardData | null>(null);
@@ -114,23 +111,26 @@ export default function Home() {
     return () => window.clearInterval(timer);
   }, [load]);
 
-  const ig = useMemo(() => platformMetrics(data?.analytics?.data, "instagram"), [data]);
-  const fb = useMemo(() => platformMetrics(data?.analytics?.data, "facebook"), [data]);
+  const allTotals = record(record(data?.analytics?.data).totals);
+  const ig = metricsFrom(record(data?.platformAnalytics?.instagram?.data).totals);
+  const fb = metricsFrom(record(data?.platformAnalytics?.facebook?.data).totals);
   const conversations = useMemo(() => [
-    ...listFrom<Conversation>(data?.inbox?.instagram?.data, "data"),
-    ...listFrom<Conversation>(data?.inbox?.facebook?.data, "data"),
+    ...listFrom<Conversation>(data?.inbox?.instagram?.data),
+    ...listFrom<Conversation>(data?.inbox?.facebook?.data),
   ].sort((a, b) => new Date(b.updatedTime ?? 0).getTime() - new Date(a.updatedTime ?? 0).getTime()).slice(0, 5), [data]);
   const activity = useMemo(() => [
-    ...listFrom<ActivityPost>(data?.activity?.instagram?.data, "data"),
-    ...listFrom<ActivityPost>(data?.activity?.facebook?.data, "data"),
+    ...listFrom<ActivityPost>(data?.activity?.instagram?.data),
+    ...listFrom<ActivityPost>(data?.activity?.facebook?.data),
   ].sort((a, b) => new Date(b.createdTime ?? 0).getTime() - new Date(a.createdTime ?? 0).getTime()).slice(0, 5), [data]);
+  const topPosts = useMemo(() => rows<TopPost>(record(data?.analytics?.data).topPosts).slice(0, 5), [data]);
+  const daily = useMemo(() => rows<DailyMetric>(record(data?.analytics?.data).daily).filter(item => number(item.impressions) > 0 || number(item.views) > 0).slice(-10), [data]);
   const unread = conversations.reduce((sum, item) => sum + number(item.unreadCount), 0);
-  const totalViews = number(ig.views ?? ig.impressions) + number(fb.views ?? fb.impressions);
-  const totalLikes = number(ig.likes) + number(fb.likes);
-  const totalReach = number(ig.reach) + number(fb.reach);
-  const totalComments = number(ig.comments) + number(fb.comments);
+  const totalViews = number(allTotals.views);
+  const totalLikes = number(allTotals.likes);
+  const totalReach = number(allTotals.reach);
+  const totalComments = number(allTotals.comments);
   const inboxErrors = [data?.inbox?.instagram?.error, data?.inbox?.facebook?.error].filter(Boolean);
-  const analyticsError = data?.analytics?.error;
+  const analyticsError = data?.analytics?.error || data?.platformAnalytics?.instagram?.error || data?.platformAnalytics?.facebook?.error;
 
   return (
     <main className="dashboard">
@@ -158,12 +158,12 @@ export default function Home() {
       <section className="channel-grid">
         <article className="channel-card">
           <div className="channel-head"><div className="channel-brand instagram"><Instagram size={18}/></div><div><h3>Instagram</h3><p>@samorapk2008</p></div><span className="connected-tag">CONNECTED</span></div>
-          <div className="channel-stats"><div><span>Views</span><strong>{loading ? "—" : formatNumber(number(ig.views ?? ig.impressions))}</strong></div><div><span>Reach</span><strong>{loading ? "—" : formatNumber(number(ig.reach))}</strong></div><div><span>Interactions</span><strong>{loading ? "—" : formatNumber(number(ig.likes) + number(ig.comments) + number(ig.shares) || number(ig.comments))}</strong></div></div>
+          <div className="channel-stats"><div><span>Views</span><strong>{loading ? "—" : formatNumber(number(ig.views ?? ig.impressions))}</strong></div><div><span>Reach</span><strong>{loading ? "—" : formatNumber(number(ig.reach))}</strong></div><div><span>Engagement</span><strong>{loading ? "—" : formatNumber(number(ig.likes) + number(ig.comments) + number(ig.shares))}</strong></div></div>
           <a className="channel-link" href="https://instagram.com/samorapk2008" target="_blank" rel="noreferrer">Open Instagram <ArrowUpRight size={14}/></a>
         </article>
         <article className="channel-card">
           <div className="channel-head"><div className="channel-brand facebook"><Facebook size={18}/></div><div><h3>Facebook</h3><p>Samora</p></div><span className="connected-tag">CONNECTED</span></div>
-          <div className="channel-stats"><div><span>Media views</span><strong>{loading ? "—" : formatNumber(number(fb.views ?? fb.impressions))}</strong></div><div><span>Reach</span><strong>{loading ? "—" : formatNumber(number(fb.reach))}</strong></div><div><span>Interactions</span><strong>{loading ? "—" : formatNumber(number(fb.likes) + number(fb.comments) + number(fb.shares))}</strong></div></div>
+          <div className="channel-stats"><div><span>Views</span><strong>{loading ? "—" : formatNumber(number(fb.views ?? fb.impressions))}</strong></div><div><span>Reach</span><strong>{loading ? "—" : formatNumber(number(fb.reach))}</strong></div><div><span>Engagement</span><strong>{loading ? "—" : formatNumber(number(fb.likes) + number(fb.comments) + number(fb.shares))}</strong></div></div>
           <a className="channel-link" href="https://facebook.com/1199042363303423" target="_blank" rel="noreferrer">Open Facebook <ArrowUpRight size={14}/></a>
         </article>
       </section>
@@ -179,6 +179,19 @@ export default function Home() {
           <div className="panel-heading"><div><span className="eyebrow">COMMUNITY</span><h2>Recent activity</h2></div><span className="count-badge">{totalComments} comments</span></div>
           {loading ? <div className="empty-state"><LoaderCircle className="spin" size={18}/> Loading activity…</div> : activity.length ? activity.map((item) => <a className="activity-row" key={item.id} href={item.permalink || "#"} target="_blank" rel="noreferrer"><div className="activity-icon"><Bell size={15}/></div><div className="activity-copy"><strong>{item.platform === "instagram" ? "Instagram post" : "Facebook post"}</strong><p>{(item.content || "New post activity").slice(0, 92)}{(item.content || "").length > 92 ? "…" : ""}</p><span>{formatWhen(item.createdTime)}</span></div><div className="activity-count"><MessageCircle size={13}/>{number(item.commentCount)}<ThumbsUp size={13}/>{number(item.likeCount)}</div></a>) : <div className="empty-state"><Bell size={19}/><div><strong>No recent activity</strong><span>New comments and engagement will appear here.</span></div></div>}
           <div className="panel-foot">Recent posts and comment activity from both channels.</div>
+        </article>
+      </section>
+
+      <section className="insights-grid">
+        <article className="panel">
+          <div className="panel-heading"><div><span className="eyebrow">CONTENT INSIGHTS</span><h2>Top-performing posts</h2></div><span className="count-badge">30 DAYS</span></div>
+          {loading ? <div className="empty-state"><LoaderCircle className="spin" size={18}/> Loading top posts…</div> : topPosts.length ? topPosts.map((post) => <div className="top-post-row" key={post.postId}><div className={post.platform === "instagram" ? "mini-avatar ig" : "mini-avatar fb"}>{post.platform === "instagram" ? <Instagram size={15}/> : <Facebook size={15}/>}</div><div className="top-post-copy"><strong>{post.platform === "instagram" ? "Instagram" : "Facebook"} post</strong><span>{formatWhen(post.publishedAt)}</span></div><div className="top-post-metrics"><strong>{formatNumber(number(post.metrics?.views ?? post.metrics?.impressions))}</strong><span>views</span><strong>{formatNumber(number(post.metrics?.likes))}</strong><span>likes</span></div></div>) : <div className="empty-state"><Activity size={18}/> No post analytics available yet.</div>}
+          <div className="panel-foot">Ranked by engagement using Zernio's post analytics.</div>
+        </article>
+        <article className="panel">
+          <div className="panel-heading"><div><span className="eyebrow">PERFORMANCE TREND</span><h2>Recent daily views</h2></div><span className="count-badge">LAST 10 ACTIVE DAYS</span></div>
+          {loading ? <div className="empty-state"><LoaderCircle className="spin" size={18}/> Loading trend…</div> : daily.length ? <div className="trend-list">{daily.map((item) => { const max = Math.max(...daily.map(day => number(day.views ?? day.impressions)), 1); const value = number(item.views ?? item.impressions); return <div className="trend-row" key={item.date}><span>{new Date(item.date + "T12:00:00").toLocaleDateString("en-PK", { day: "numeric", month: "short" })}</span><div className="trend-track"><i style={{ width: Math.max(2, value / max * 100) + "%" }}/></div><strong>{formatNumber(value)}</strong></div>; })}</div> : <div className="empty-state"><Activity size={18}/> Daily performance will appear when posts have analytics.</div>}
+          <div className="panel-foot">Views attributed to each day, not lifetime post totals.</div>
         </article>
       </section>
 
