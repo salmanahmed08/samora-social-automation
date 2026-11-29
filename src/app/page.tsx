@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Activity, ArrowUpRight, Bell, CheckCircle2, ChevronRight, Clock3,
   Heart, Instagram, LoaderCircle, MessageCircle, RefreshCw, ShoppingBag,
-  ThumbsUp, Users, Eye, Facebook
+  ThumbsUp, Users, Eye, Facebook, PlugZap, ShieldCheck
 } from "lucide-react";
 
 type MetricSet = {
@@ -27,6 +27,10 @@ type DailyMetric = {
   date: string; impressions?: number; reach?: number; engagement?: number;
   views?: number; followersGained?: number;
 };
+type IntegrationChannel = { id: string; platform: string; username?: string; displayName?: string; status: string; canPost?: boolean; canFetchAnalytics?: boolean; tokenValid?: boolean; tokenExpiresAt?: string | null; issues?: string[]; recommendations?: string[]; };
+type IntegrationItem = { id: string; label: string; status: string; detail: string; };
+type IntegrationData = { integrations: IntegrationItem[]; channels: IntegrationChannel[]; checkedAt: string; summary: { connected: number; configured: number; warning: number; error: number; notConfigured: number; }; };
+
 type DashboardData = {
   range?: { from: string; to: string };
   analytics?: { data?: Record<string, unknown> | null; error?: string | null };
@@ -88,6 +92,8 @@ export default function Home() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState("");
+  const [integrationData, setIntegrationData] = useState<IntegrationData | null>(null);
+  const [integrationError, setIntegrationError] = useState("");
 
   const load = useCallback(async (quiet = false) => {
     if (quiet) setRefreshing(true); else setLoading(true);
@@ -115,6 +121,23 @@ export default function Home() {
     const timer = window.setInterval(() => void load(true), 60_000);
     return () => window.clearInterval(timer);
   }, [load]);
+
+  useEffect(() => {
+    let active = true;
+    const loadIntegrations = async () => {
+      try {
+        const response = await fetch("/api/integrations/status", { cache: "no-store" });
+        if (!response.ok) throw new Error("Integration health could not be loaded.");
+        const payload = await response.json() as IntegrationData;
+        if (active) { setIntegrationData(payload); setIntegrationError(""); }
+      } catch (cause) {
+        if (active) setIntegrationError(cause instanceof Error ? cause.message : "Integration health unavailable.");
+      }
+    };
+    void loadIntegrations();
+    const timer = window.setInterval(() => void loadIntegrations(), 60_000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, []);
 
   const allTotals = record(record(data?.analytics?.data).totals);
   const ig = metricsFrom(record(data?.platformAnalytics?.instagram?.data).totals);
@@ -173,6 +196,22 @@ export default function Home() {
         </article>
       </section>
       {(analyticsError || inboxErrors.length > 0) && <p className="data-note">Some data is unavailable: {[analyticsError, ...inboxErrors].filter(Boolean).join(" · ")}</p>}
+
+      <section className="section-title channel-heading"><div><span className="eyebrow">SYSTEM STATUS</span><h2>Integrations &amp; connection health</h2></div><span className="sync-label">{integrationData?.checkedAt ? "Checked " + formatWhen(integrationData.checkedAt) : "Checking services…"}</span></section>
+      {integrationError && <p className="data-note">{integrationError}</p>}
+      <section className="integration-grid">
+        {integrationData?.channels.map((channel) => <article className="integration-card" key={channel.id}>
+          <div className="integration-card-top"><div className="integration-icon"><ShieldCheck size={16}/></div><span className={`health-pill ${channel.status === "healthy" ? "healthy" : channel.status === "warning" ? "warning" : "error"}`}>{channel.status === "healthy" ? "HEALTHY" : channel.status.toUpperCase()}</span></div>
+          <strong>{channel.platform === "instagram" ? "Instagram" : "Facebook"} account</strong><span className="integration-detail">{channel.displayName || channel.username || channel.platform}</span>
+          <div className="integration-capabilities"><span>{channel.canPost ? "Posting enabled" : "Posting unavailable"}</span><span>{channel.canFetchAnalytics ? "Analytics enabled" : "Analytics unavailable"}</span></div>
+          {channel.issues?.length ? <p className="integration-issue">{channel.issues.join(" · ")}</p> : null}
+        </article>)}
+        {integrationData?.integrations.map((item) => <article className="integration-card" key={item.id}>
+          <div className="integration-card-top"><div className="integration-icon"><PlugZap size={16}/></div><span className={`health-pill ${item.status === "connected" || item.status === "configured" ? "healthy" : item.status === "warning" ? "warning" : item.status === "error" ? "error" : "pending"}`}>{item.status.replaceAll("_", " ").toUpperCase()}</span></div>
+          <strong>{item.label}</strong><span className="integration-detail">{item.detail}</span>
+        </article>)}
+        {!integrationData && !integrationError && <article className="integration-card integration-loading"><LoaderCircle className="spin" size={18}/> Checking connected services…</article>}
+      </section>
 
       <section className="lower-grid">
         <article className="panel">

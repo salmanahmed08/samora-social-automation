@@ -34,10 +34,10 @@ Never commit real credentials. Use a newly rotated Zernio key if a key has been 
 
 1. Create a Supabase project.
 2. Open SQL Editor and run `supabase/migrations/202611280001_initial_schema.sql`.
-3. Enable Email OTP / magic-link sign-in in Authentication → Providers.
-4. Add the production callback URL to Authentication → URL Configuration:
-   `https://samora-social-automation.vercel.app/auth/callback`
-5. Create an authorized user in Supabase Auth (or use the configured email sign-in flow).
+3. Enable Email sign-in in Authentication → Providers and configure a custom SMTP provider (Resend, Postmark, Brevo, SES, or SendGrid). Supabase's built-in SMTP is restricted to authorized team addresses and has strict rate limits; it is not suitable for dependable production delivery.
+4. Keep the Magic Link template using `{{ .ConfirmationURL }}`. The dashboard uses a one-time magic link and returns through `/auth/callback`.
+5. Add the production and Preview callback URLs to Authentication → URL Configuration, including `https://samora-social-automation.vercel.app/auth/callback` and the active Vercel Preview URL.
+6. Create/confirm the authorized owner user in Supabase Auth. The app's owner allowlist must match that user's email.
 
 The migration creates the approval queue and enables Row Level Security. API routes require a valid Supabase user session.
 
