@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Activity, ArrowUpRight, Bell, CheckCircle2, ChevronRight, Clock3,
   Heart, Instagram, LoaderCircle, MessageCircle, RefreshCw, ShoppingBag,
-  ThumbsUp, Users, Eye, Facebook, PlugZap, ShieldCheck, AlertTriangle
+  ThumbsUp, Users, Eye, Facebook, PlugZap, ShieldCheck
 } from "lucide-react";
 
 type MetricSet = {
