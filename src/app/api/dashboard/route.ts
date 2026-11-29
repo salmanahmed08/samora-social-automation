@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { requireDashboardUser } from "@/lib/supabase/server";
 import { zernioRequest, ZernioApiError } from "@/lib/zernio";
 
-const PROFILE_ID = "6b09b07f50134a74bf0f5735";
+const PROFILE_ID = process.env.SAMORA_ZERNIO_PROFILE_ID;
 
 async function read<T>(path: string): Promise<{ data: T | null; error: string | null }> {
   try {
@@ -48,6 +48,8 @@ function mergeAnalytics(instagram: Record<string, unknown> | null, facebook: Rec
 export async function GET() {
   const { user } = await requireDashboardUser().catch(() => ({ user: null }));
   if (!user) return NextResponse.json({ error: "Authentication required." }, { status: 401 });
+
+  if (!PROFILE_ID) return NextResponse.json({ error: "Social profile ID is not configured." }, { status: 503 });
 
   const to = new Date();
   const from = new Date(to);
