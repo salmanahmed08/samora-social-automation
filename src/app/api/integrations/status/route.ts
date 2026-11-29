@@ -3,7 +3,8 @@ import { requireDashboardUser } from "@/lib/supabase/server";
 import { zernioRequest, ZernioApiError } from "@/lib/zernio";
 
 type SocialAccount = {
-  id: string;
+  id?: string;
+  _id?: string;
   platform: string;
   username?: string;
   displayName?: string;
@@ -60,9 +61,10 @@ export async function GET() {
       : "Zernio could not be reached. Check the server credential.";
   }
 
-  const relevantAccounts = accounts.filter((account) =>
-    account.platform === "instagram" || account.platform === "facebook"
-  );
+  const relevantAccounts = accounts
+    .filter((account) => account.platform === "instagram" || account.platform === "facebook")
+    .map((account) => ({ ...account, id: account.id ?? account._id ?? "" }))
+    .filter((account) => Boolean(account.id));
   const checks = await Promise.all(relevantAccounts.map(readHealth));
   const channels = checks.map(({ account, health, error }) => ({
     id: account.id,
