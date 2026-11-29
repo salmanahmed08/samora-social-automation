@@ -27,8 +27,10 @@ type AccountHealth = {
 };
 
 async function readHealth(account: SocialAccount) {
+  const accountId = account.id ?? account._id;
+  if (!accountId) return { account, health: null, error: "Zernio account ID is missing." };
   try {
-    const health = await zernioRequest<AccountHealth>(`/accounts/${encodeURIComponent(account.id)}/health`);
+    const health = await zernioRequest<AccountHealth>(`/accounts/${encodeURIComponent(accountId)}/health`);
     return { account, health, error: null };
   } catch (cause) {
     return {
@@ -67,7 +69,7 @@ export async function GET() {
     .filter((account) => Boolean(account.id));
   const checks = await Promise.all(relevantAccounts.map(readHealth));
   const channels = checks.map(({ account, health, error }) => ({
-    id: account.id,
+    id: account.id ?? account._id ?? account.username ?? account.platform,
     platform: account.platform,
     username: account.username,
     displayName: account.displayName,
