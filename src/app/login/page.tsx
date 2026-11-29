@@ -6,7 +6,7 @@ import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 const RESEND_COOLDOWN_SECONDS = 60;
 
 export default function LoginPage() {
-  const [email, setEmail] = useState("samorapk2008@gmail.com");
+  const [email, setEmail] = useState("");
   const [code, setCode] = useState("");
   const [stage, setStage] = useState<"email" | "code">("email");
   const [loading, setLoading] = useState(false);
